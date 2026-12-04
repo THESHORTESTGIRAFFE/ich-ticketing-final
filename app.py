@@ -538,15 +538,61 @@ def admin_offices():
         abort(403)
         
     if request.method == 'POST':
-        name = request.form.get('name')
-        if name:
-            office = Office(name=name)
-            db.session.add(office)
+        name = sanitize(request.form.get('name', ''), 255)
+        if not name:
+            flash('Office name is required.', 'danger')
+        elif db.session.query(Office.id).filter(func.lower(Office.name) == name.lower()).first():
+            flash('An office with that name already exists.', 'danger')
+        else:
+            db.session.add(Office(name=name))
             db.session.commit()
-            flash(f'Office {name} added', 'success')
-            
-    offices = Office.query.all()
+            flash(f'Office {name} added.', 'success')
+
+        return redirect(url_for('admin_offices'))
+
+    offices = Office.query.order_by(Office.name).all()
     return render_template('admin_offices.html', offices=offices)
+
+@app.route('/admin/offices/<office_id>/update', methods=['POST'])
+@login_required
+def update_office(office_id):
+    if current_user.role != 'ADMIN':
+        abort(403)
+
+    office = Office.query.get_or_404(office_id)
+    name = sanitize(request.form.get('name', ''), 255)
+    if not name:
+        flash('Office name is required.', 'danger')
+    elif db.session.query(Office.id).filter(
+        func.lower(Office.name) == name.lower(),
+        Office.id != office.id
+    ).first():
+        flash('An office with that name already exists.', 'danger')
+    else:
+        office.name = name
+        db.session.commit()
+        flash(f'Office renamed to {name}.', 'success')
+
+    return redirect(url_for('admin_offices'))
+
+@app.route('/admin/offices/<office_id>/delete', methods=['POST'])
+@login_required
+def delete_office(office_id):
+    if current_user.role != 'ADMIN':
+        abort(403)
+
+    office = Office.query.get_or_404(office_id)
+    has_tickets = db.session.query(Ticket.id).filter_by(officeId=office.id).first()
+    has_users = db.session.query(User.id).filter_by(officeId=office.id).first()
+    has_assets = db.session.query(Asset.id).filter_by(officeId=office.id).first()
+    if has_tickets or has_users or has_assets:
+        flash('This office cannot be deleted while tickets, users, or assets are assigned to it.', 'danger')
+    else:
+        db.session.delete(office)
+        db.session.commit()
+        flash(f'Office {office.name} deleted.', 'success')
+
+    return redirect(url_for('admin_offices'))
 
 @app.route('/admin/tickets')
 @login_required
@@ -771,6 +817,100 @@ def assets():
     users = User.query.all()
 
     return render_template('assets.html', assets=all_assets, offices=offices, users=users)
+
+@app.route('/admin/assets/dashboard')
+@login_required
+def asset_dashboard():
+    if current_user.role != 'ADMIN':
+        abort(403)
+
+    active_assets = Asset.query.filter_by(isDeleted=False)
+    stats = {
+        'total': active_assets.count(),
+        'available': active_assets.filter_by(status='AVAILABLE').count(),
+        'assigned': active_assets.filter_by(status='ASSIGNED').count(),
+        'under_repair': active_assets.filter_by(status='UNDER_REPAIR').count(),
+    }
+
+    status_counts = dict(
+        db.session.query(Asset.status, func.count(Asset.id))
+        .filter(Asset.isDeleted.is_(False))
+        .group_by(Asset.status).all()
+    )
+    type_counts = dict(
+        db.session.query(Asset.type, func.count(Asset.id))
+        .filter(Asset.isDeleted.is_(False))
+        .group_by(Asset.type).all()
+    )
+    office_counts = dict(
+        db.session.query(func.coalesce(Office.name, 'Unassigned'), func.count(Asset.id))
+        .outerjoin(Office, Asset.officeId == Office.id)
+        .filter(Asset.isDeleted.is_(False))
+        .group_by(func.coalesce(Office.name, 'Unassigned')).all()
+    )
+
+    today = datetime.now(timezone.utc).date()
+    trend_labels = [(today - timedelta(days=offset)).strftime('%b %d') for offset in range(6, -1, -1)]
+    trend_start = datetime.combine(today - timedelta(days=6), datetime.min.time(), tzinfo=timezone.utc)
+    recent_assets = Asset.query.filter(
+        Asset.isDeleted.is_(False),
+        Asset.createdAt >= trend_start
+    ).all()
+    trend_counts = {label: 0 for label in trend_labels}
+    for asset in recent_assets:
+        label = asset.createdAt.strftime('%b %d')
+        if label in trend_counts:
+            trend_counts[label] += 1
+
+    chart_data = {
+        'status': status_counts,
+        'type': type_counts,
+        'office': office_counts,
+        'trend_labels': trend_labels,
+        'trend_data': [trend_counts[label] for label in trend_labels],
+    }
+    return render_template('dashboards/assets.html', stats=stats, chart_data=chart_data)
+
+@app.route('/admin/assets/report')
+@login_required
+def asset_report():
+    if current_user.role != 'ADMIN':
+        abort(403)
+
+    date_from_str = request.args.get('date_from', '')
+    date_to_str = request.args.get('date_to', '')
+    query = Asset.query.filter_by(isDeleted=False).order_by(Asset.createdAt.asc())
+
+    if date_from_str:
+        try:
+            date_from = datetime.strptime(date_from_str, '%Y-%m-%d').replace(tzinfo=timezone.utc)
+            query = query.filter(Asset.createdAt >= date_from)
+        except ValueError:
+            pass
+    if date_to_str:
+        try:
+            date_to = datetime.strptime(date_to_str, '%Y-%m-%d').replace(tzinfo=timezone.utc) + timedelta(days=1)
+            query = query.filter(Asset.createdAt < date_to)
+        except ValueError:
+            pass
+
+    report_assets = query.all()
+    totals = {
+        'total': len(report_assets),
+        'available': sum(asset.status == 'AVAILABLE' for asset in report_assets),
+        'assigned': sum(asset.status == 'ASSIGNED' for asset in report_assets),
+        'under_repair': sum(asset.status == 'UNDER_REPAIR' for asset in report_assets),
+        'disposed': sum(asset.status == 'DISPOSED' for asset in report_assets),
+    }
+    return render_template(
+        'admin_assets_report.html',
+        report_assets=report_assets,
+        totals=totals,
+        date_from=date_from_str,
+        date_to=date_to_str,
+        now=datetime.now(timezone.utc),
+        today=datetime.now(timezone.utc).strftime('%Y-%m-%d')
+    )
 
 @app.route('/assets/add', methods=['POST'])
 @login_required

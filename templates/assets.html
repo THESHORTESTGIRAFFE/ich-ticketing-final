@@ -4,9 +4,19 @@
 <div class="space-y-6">
     <div class="flex justify-between items-center">
         <h1 class="text-2xl font-bold text-gray-900">Asset Register</h1>
-        <button onclick="document.getElementById('add-asset-modal').classList.remove('hidden')" class="bg-blue-600 text-white px-4 py-2 rounded-xl font-semibold hover:bg-blue-700 transition-colors flex items-center gap-2">
-            <i class="hgi-stroke hgi-plus-circle w-5 h-5"></i> Add Asset
-        </button>
+        <div class="flex flex-wrap gap-3">
+            {% if current_user.role == 'ADMIN' %}
+            <a href="{{ url_for('asset_dashboard') }}" class="bg-white border border-gray-200 text-gray-700 px-4 py-2 rounded-xl font-semibold hover:bg-gray-50 transition-colors flex items-center gap-2">
+                <i class="hgi-stroke hgi-dashboard-square-01 w-5 h-5"></i> Dashboard
+            </a>
+            <a href="{{ url_for('asset_report') }}" class="bg-white border border-gray-200 text-gray-700 px-4 py-2 rounded-xl font-semibold hover:bg-gray-50 transition-colors flex items-center gap-2">
+                <i class="hgi-stroke hgi-analysis-chart w-5 h-5"></i> Report
+            </a>
+            {% endif %}
+            <button onclick="document.getElementById('add-asset-modal').classList.remove('hidden')" class="bg-blue-600 text-white px-4 py-2 rounded-xl font-semibold hover:bg-blue-700 transition-colors flex items-center gap-2">
+                <i class="hgi-stroke hgi-plus-circle w-5 h-5"></i> Add Asset
+            </button>
+        </div>
     </div>
 
     <div class="mt-10 bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
