@@ -2,8 +2,14 @@ import os
 import sys
 import socket
 import subprocess
-from app import create_app
+import base64
+from dotenv import load_dotenv
 from waitress import serve
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(BASE_DIR, ".env"))
+
+from app import create_app, create_db_and_seed
 
 def get_local_ip():
     try:
@@ -31,34 +37,84 @@ def find_free_port(start_port=8080):
                 port += 1
     raise RuntimeError("No free ports found.")
 
+def offer_windows_firewall_rule(port):
+    if os.name != "nt" or not sys.stdin.isatty():
+        return
+
+    rule_name = f"ICH Ticketing TCP {port} Private LAN"
+    answer = input(
+        f"Create or update a Windows Firewall rule for TCP port {port} "
+        "on Private networks only? [y/N]: "
+    )
+    if answer.strip().lower() not in {"y", "yes"}:
+        print("[INFO] Skipping the Windows Firewall rule.")
+        return
+
+    escaped_rule_name = rule_name.replace("'", "''")
+    firewall_script = (
+        "$ErrorActionPreference = 'Stop'; "
+        f"$ruleName = '{escaped_rule_name}'; "
+        "Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue "
+        "| Remove-NetFirewallRule; "
+        f"New-NetFirewallRule -DisplayName $ruleName -Direction Inbound "
+        f"-Action Allow -Protocol TCP -LocalPort {port} "
+        "-Profile Private -RemoteAddress LocalSubnet | Out-Null"
+    )
+    encoded_script = base64.b64encode(
+        firewall_script.encode("utf-16le")
+    ).decode("ascii")
+    elevation_script = (
+        "$ErrorActionPreference = 'Stop'; "
+        "try { "
+        f"$process = Start-Process -FilePath 'powershell.exe' -Verb RunAs "
+        f"-Wait -PassThru -ArgumentList '-NoProfile -EncodedCommand {encoded_script}'; "
+        "exit $process.ExitCode "
+        "} catch { Write-Error $_; exit 1 }"
+    )
+
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-Command", elevation_script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        print(f"[INFO] Windows Firewall rule enabled for TCP port {port}.")
+    else:
+        details = (result.stderr or result.stdout).strip()
+        print("[WARN] Could not add the Windows Firewall rule.")
+        if details:
+            print(details)
+
 def run_migrations():
     print("------------------------------------------------------------")
-    print("🏥 ICH-Ticketing: Running database migrations/checks...")
+    print("[ICH] ICH-Ticketing: Running database migrations/checks...")
     print("------------------------------------------------------------")
-    try:
-        # Use sys.executable to ensure we run with the current venv's python
-        result = subprocess.run([sys.executable, "-m", "flask", "db", "upgrade"], capture_output=True, text=True)
-        if result.returncode == 0:
-            print("Database is up-to-date.")
-            if result.stdout.strip():
-                print(result.stdout)
-        else:
-            print("Warning: Database upgrade returned a non-zero exit code.")
-            print(result.stderr)
-    except Exception as e:
-        print(f"Warning: Could not run migrations: {e}")
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "flask",
+            "--app",
+            "app",
+            "db",
+            "upgrade",
+        ],
+        cwd=BASE_DIR,
+        check=True,
+    )
+    print("Database migrations are up-to-date.")
+
+    create_db_and_seed()
+    print("Database initialization complete.")
     print("------------------------------------------------------------\n")
 
 def main():
-    # Load .env file manually if python-dotenv is not handling it automatically
-    from dotenv import load_dotenv
-    load_dotenv()
-
-    # Run DB upgrade/checks before starting
-    run_migrations()
-
     # Initialize flask application
     app = create_app()
+
+    # Run DB upgrade/checks and seed initial data if needed
+    run_migrations()
 
     # Determine port
     default_port = int(os.environ.get("PORT", 8080))
@@ -68,20 +124,22 @@ def main():
         print(f"Error finding a free port: {e}")
         sys.exit(1)
 
+    offer_windows_firewall_rule(port)
+
     local_ip = get_local_ip()
 
     banner = f"""
 ============================================================
-🏥  ICH-TICKETING MANAGEMENT SYSTEM - PRODUCTION SERVER
+  ICH-TICKETING MANAGEMENT SYSTEM - PRODUCTION SERVER
 ============================================================
 Status:          RUNNING (via Waitress WSGI)
 Local Access:    http://localhost:{port}
 Network Access:  http://{local_ip}:{port}
 ============================================================
-ℹ️  Other devices on the same local network can access the 
-   system using the "Network Access" URL shown above.
+[INFO] Other devices on the same local network can access the
+       system using the "Network Access" URL shown above.
 
-👉 Press Ctrl+C to shut down the server.
+-> Press Ctrl+C to shut down the server.
 ============================================================
 """
     print(banner)

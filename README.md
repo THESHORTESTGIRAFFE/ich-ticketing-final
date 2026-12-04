@@ -35,14 +35,32 @@ pip install -r requirements.txt
 cp .env.example .env
 # Edit .env with your secrets
 
-# 4. Initialize database migrations
-flask db upgrade
-
-# 5. Run the production server
+# 4. Run the production server; it applies migrations before serving requests
 python run_production.py
 ```
 
-The app will be available at `http://localhost:8080` (or the next available port).
+Set `PORT` in your `.env` file to choose the starting port (for example, `PORT=8081`).
+The launcher prints the actual local and network URLs when the server starts. If the
+requested port is already in use, it will select and print the next available port.
+On both Windows and Linux/macOS, `run_production.py` runs `flask db upgrade` with its
+own Python environment before serving requests. If the migration command fails, the
+server does not start.
+
+### Accessing the app from another machine
+
+1. Start the server with `run_windows.bat` on Windows, or `python run_production.py`
+   on Linux/macOS.
+2. On the other machine, open the exact **Network Access** URL printed by the server.
+   It should look like `http://192.168.1.25:8080` — use the actual IP address and port
+   shown in the server window, including the `http://` prefix.
+3. On Windows, the launcher offers to add or update a firewall rule for that port.
+   Accept the prompt and approve the Windows UAC confirmation to allow TCP traffic
+   from the local subnet on Private networks only. Keep both machines on the same
+   local network. Guest Wi-Fi or router client isolation can still prevent devices
+   from reaching each other.
+
+Do not expose the app directly to the public internet by forwarding the port on your
+router.
 
 **Default admin credentials:**
 - Username: `admin`

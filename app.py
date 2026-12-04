@@ -7,14 +7,17 @@ from datetime import datetime, timedelta, timezone
 import string
 import random
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 import logging
 from logging.handlers import RotatingFileHandler
 from dotenv import load_dotenv
 from flask_migrate import Migrate
 from models import db, User, Office, Ticket, Comment, ActivityLog, Asset, AssetActivityLog
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 # Load environment variables from .env file
-load_dotenv()
+load_dotenv(os.path.join(BASE_DIR, '.env'))
 
 app = Flask(__name__, instance_relative_config=True)
 
@@ -23,6 +26,9 @@ migrate = Migrate()
 login_manager = LoginManager()
 
 def create_app():
+    load_dotenv(os.path.join(BASE_DIR, '.env'))
+    os.makedirs(app.instance_path, exist_ok=True)
+
     # Configure app settings
     app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-key-must-be-changed-in-prod')
     app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(seconds=int(os.environ.get('PERMANENT_SESSION_LIFETIME', 28800)))
@@ -32,22 +38,24 @@ def create_app():
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
     app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv('DATABASE_URL', 'sqlite:///ich_ticketing.db')
 
-    # Initialize extensions
-    db.init_app(app)
-    migrate.init_app(app, db)
-    
-    login_manager.login_view = 'login'
-    login_manager.login_message = 'Please log in to access this page.'
-    login_manager.login_message_category = 'warning'
-    login_manager.init_app(app)
-    
+    # Initialize extensions (idempotent so both app:app and create_app() callers work)
+    if 'sqlalchemy' not in app.extensions:
+        db.init_app(app)
+    if 'migrate' not in app.extensions:
+        migrate.init_app(app, db)
+    if not hasattr(app, 'login_manager'):
+        login_manager.login_view = 'login'
+        login_manager.login_message = 'Please log in to access this page.'
+        login_manager.login_message_category = 'warning'
+        login_manager.init_app(app)
+
     return app
 
 # ── Logging Setup ─────────────────────────────────────────────────────────────
-if not app.debug:
-    if not os.path.exists('logs'):
-        os.mkdir('logs')
-    file_handler = RotatingFileHandler('logs/ich_ticketing.log', maxBytes=10240, backupCount=10)
+if not app.debug and not any(isinstance(h, RotatingFileHandler) for h in app.logger.handlers):
+    log_dir = os.path.join(BASE_DIR, 'logs')
+    os.makedirs(log_dir, exist_ok=True)
+    file_handler = RotatingFileHandler(os.path.join(log_dir, 'ich_ticketing.log'), maxBytes=10240, backupCount=10)
     file_handler.setFormatter(logging.Formatter(
         '%(asctime)s %(levelname)s: %(message)s [in %(pathname)s:%(lineno)d]'
     ))
@@ -805,8 +813,12 @@ def not_found_error(error):
 
 @app.errorhandler(500)
 def internal_error(error):
-    db.session.rollback()
-    flash('An internal server error occurred.', 'danger')
+    try:
+        db.session.rollback()
+    except Exception:
+        pass
+    if app.secret_key:
+        flash('An internal server error occurred.', 'danger')
     return render_template('errors/500.html'), 500
 
 @app.errorhandler(403)
@@ -814,11 +826,11 @@ def forbidden_error(error):
     return render_template('errors/403.html'), 403
 
 def create_db_and_seed():
+    """Ensure all database tables exist and seed default offices and admin user on first run."""
+    create_app()
     with app.app_context():
-        # In production, use migrations instead of db.create_all()
-        if os.getenv('FLASK_ENV') != 'production':
-            db.create_all()
-            
+        db.create_all()
+
         if Office.query.count() == 0:
             print("Seeding initial offices...")
             offices = [
@@ -830,19 +842,29 @@ def create_db_and_seed():
             ]
             for o in offices:
                 db.session.add(Office(**o))
-            db.session.commit()
-            
-            # Create an admin user automatically for testing
+            try:
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+
+        if User.query.count() == 0:
+            ict_office = Office.query.filter_by(name='ICT').first() or Office.query.first()
             admin = User(
                 username='admin',
                 password_hash=generate_password_hash('SystemAdm2n'),
                 displayName='System Admin',
                 role='ADMIN',
-                officeId=Office.query.filter_by(name='ICT').first().id
+                officeId=ict_office.id if ict_office else None
             )
             db.session.add(admin)
-            db.session.commit()
-            print("Seeded database successfully.")
+            try:
+                db.session.commit()
+                print("Seeded database successfully.")
+            except IntegrityError:
+                db.session.rollback()
+
+# Ensure app is configured for WSGI/CLI imports (e.g., gunicorn app:app, flask db)
+create_app()
 
 if __name__ == '__main__':
     create_db_and_seed()

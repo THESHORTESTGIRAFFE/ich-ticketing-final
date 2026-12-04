@@ -9,3 +9,8 @@ keepalive = 5
 accesslog = "-"  # Log to stdout
 errorlog = "-"   # Log to stderr
 loglevel = "info"
+
+
+def on_starting(server):
+    from app import create_db_and_seed
+    create_db_and_seed()

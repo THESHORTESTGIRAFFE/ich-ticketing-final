@@ -18,16 +18,16 @@ with app.app_context():
     db.drop_all()
     print("Recreating database tables...")
     db.create_all()
-    print("  ✓ Database tables recreated successfully.")
+    print("  [OK] Database tables recreated successfully.")
 
     # Keep offices or recreate them if empty
     if Office.query.count() == 0:
         for name in ['Accounts', 'HR', 'PMU', 'Secretaries', 'ICT']:
             db.session.add(Office(name=name))
         db.session.commit()
-        print("  ✓ Default offices created.")
+        print("  [OK] Default offices created.")
     else:
-        print("  ✓ Offices kept intact.")
+        print("  [OK] Offices kept intact.")
 
     # Create clean admin
     ict_office = Office.query.filter_by(name='ICT').first()
@@ -41,7 +41,7 @@ with app.app_context():
     db.session.add(admin)
     db.session.commit()
 
-    print(f"\n  ✓ Admin account created.")
+    print(f"\n  [OK] Admin account created.")
     print(f"    Username: admin")
     print(f"    Password: {ADMIN_PASSWORD}")
     print(f"    Role    : ADMIN\n")
