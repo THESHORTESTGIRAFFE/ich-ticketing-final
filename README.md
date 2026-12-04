@@ -13,6 +13,8 @@
 - Intern/Technician performance reporting with date filtering
 - Printable reports with signature block
 - User management — add, suspend, deactivate, reset passwords
+- Clear registration success and failure feedback for new users
+- Admin-only system log viewer for recent application events and errors
 - Brute-force login protection, session security, input sanitization
 
 ## Getting Started

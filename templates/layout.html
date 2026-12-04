@@ -59,6 +59,9 @@
                         <a href="{{ url_for('admin_report') }}" class="text-sm font-semibold text-gray-600 hover:text-blue-600 transition-colors flex items-center gap-2">
                             <i class="hgi-stroke hgi-analysis-chart w-4 h-4"></i> Report
                         </a>
+                        <a href="{{ url_for('admin_system_logs') }}" class="text-sm font-semibold text-gray-600 hover:text-blue-600 transition-colors flex items-center gap-2">
+                            <i class="hgi-stroke hgi-file-01 w-4 h-4"></i> System Logs
+                        </a>
                         <a href="{{ url_for('assets') }}" class="text-sm font-semibold text-gray-600 hover:text-blue-600 transition-colors flex items-center gap-2">
                             <i class="hgi-stroke hgi-computer w-4 h-4"></i> Assets
                         </a>
@@ -131,6 +134,9 @@
                     <a href="{{ url_for('admin_report') }}" class="flex items-center gap-3 px-4 py-3 rounded-xl text-gray-600 hover:bg-blue-50 hover:text-blue-600 font-bold transition-all">
                         <i class="hgi-stroke hgi-analysis-chart w-5 h-5"></i> Performance Report
                     </a>
+                    <a href="{{ url_for('admin_system_logs') }}" class="flex items-center gap-3 px-4 py-3 rounded-xl text-gray-600 hover:bg-blue-50 hover:text-blue-600 font-bold transition-all">
+                        <i class="hgi-stroke hgi-file-01 w-5 h-5"></i> System Logs
+                    </a>
                     <a href="{{ url_for('assets') }}" class="flex items-center gap-3 px-4 py-3 rounded-xl text-gray-600 hover:bg-blue-50 hover:text-blue-600 font-bold transition-all">
                         <i class="hgi-stroke hgi-computer w-5 h-5"></i> Asset Register
                     </a>
@@ -159,28 +165,13 @@
     <main class="flex-grow w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
-                <script>
-                    $(document).ready(function() {
-                        {% for category, message in messages %}
-                            {% if category == 'danger' or category == 'error' %}
-                                showToast({
-                                    title: 'System Error',
-                                    message: '{{ message | replace("'", "\\'") }}',
-                                    type: 'new_ticket'
-                                });
-                            {% endif %}
-                        {% endfor %}
-                    });
-                </script>
                 {% for category, message in messages %}
-                    {% if category != 'danger' and category != 'error' %}
-                        <div class="mb-6 p-4 rounded-xl border {% if category == 'success' %}bg-green-50 border-green-200 text-green-700{% else %}bg-blue-50 border-blue-200 text-blue-700{% endif %} flex justify-between items-center transition-all duration-300">
-                            <div class="flex items-center gap-3">
-                                <i class="hgi-stroke hgi-information-circle w-5 h-5 opacity-70"></i>
-                                <span class="font-medium text-sm">{{ message }}</span>
-                            </div>
+                    <div role="{% if category in ['danger', 'error'] %}alert{% else %}status{% endif %}" class="mb-6 p-4 rounded-xl border {% if category == 'success' %}bg-green-50 border-green-200 text-green-700{% elif category in ['danger', 'error'] %}bg-red-50 border-red-200 text-red-700{% elif category == 'warning' %}bg-amber-50 border-amber-200 text-amber-800{% else %}bg-blue-50 border-blue-200 text-blue-700{% endif %} flex justify-between items-center transition-all duration-300">
+                        <div class="flex items-center gap-3">
+                            <i class="hgi-stroke hgi-information-circle w-5 h-5 opacity-70"></i>
+                            <span class="font-medium text-sm">{{ message }}</span>
                         </div>
-                    {% endif %}
+                    </div>
                 {% endfor %}
             {% endif %}
         {% endwith %}

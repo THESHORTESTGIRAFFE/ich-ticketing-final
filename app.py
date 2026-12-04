@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import string
 import random
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import logging
 from logging.handlers import RotatingFileHandler
 from dotenv import load_dotenv
@@ -185,8 +185,37 @@ def register():
             role='STAFF'
         )
         db.session.add(new_user)
-        db.session.commit()
-        flash('Account created! You can now log in.', 'success')
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            try:
+                username_exists = User.query.filter_by(username=username).first() is not None
+            except SQLAlchemyError as error:
+                app.logger.error(
+                    'Could not verify a registration after a database integrity error (%s).',
+                    type(error).__name__
+                )
+                flash('We could not complete registration. Please try again or contact an administrator.', 'danger')
+            else:
+                if username_exists:
+                    app.logger.info('Registration rejected because the username is already in use.')
+                    flash('That username is already taken.', 'danger')
+                else:
+                    app.logger.error('Registration failed because of a database integrity constraint.')
+                    flash('We could not complete registration. Please try again or contact an administrator.', 'danger')
+            return redirect(url_for('register'))
+        except SQLAlchemyError as error:
+            db.session.rollback()
+            app.logger.error(
+                'Registration failed because of a database error (%s).',
+                type(error).__name__
+            )
+            flash('We could not complete registration. Please try again or contact an administrator.', 'danger')
+            return redirect(url_for('register'))
+
+        app.logger.info('User registration completed (user_id=%s).', new_user.id)
+        flash('Your account has been registered successfully. You can now sign in.', 'success')
         return redirect(url_for('login'))
 
     offices = Office.query.order_by(Office.name).all()
@@ -596,6 +625,26 @@ def admin_report():
                            today=datetime.now(timezone.utc).strftime('%Y-%m-%d'),
                            min_date=(datetime.now(timezone.utc) - timedelta(days=365)).strftime('%Y-%m-%d'))
 
+@app.route('/admin/system-logs')
+@login_required
+def admin_system_logs():
+    if current_user.role != 'ADMIN':
+        abort(403)
+
+    log_path = os.path.join(BASE_DIR, 'logs', 'ich_ticketing.log')
+    log_paths = [
+        f'{log_path}.{index}'
+        for index in range(10, 0, -1)
+    ] + [log_path]
+    log_lines = []
+
+    for path in log_paths:
+        if os.path.isfile(path):
+            with open(path, encoding='utf-8', errors='replace') as log_file:
+                log_lines.extend(line.rstrip('\n') for line in log_file)
+
+    return render_template('admin_system_logs.html', log_lines=log_lines[-200:])
+
 @app.route('/admin/export-database')
 @login_required
 def export_database():
@@ -813,6 +862,7 @@ def not_found_error(error):
 
 @app.errorhandler(500)
 def internal_error(error):
+    app.logger.error('HTTP 500 while handling %s %s.', request.method, request.path)
     try:
         db.session.rollback()
     except Exception:
